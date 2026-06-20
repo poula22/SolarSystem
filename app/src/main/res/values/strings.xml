@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Solar System</string>
+    <string name="hours">Hours</string>
+    <string name="earth">Earth</string>
+    <string name="a_tiny_blue_world">A tiny blue world drifting through the endless dark.</string>
+    <string name="starts_in_background">starts in background</string>
+</resources>
