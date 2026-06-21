@@ -4,4 +4,10 @@
     <string name="earth">Earth</string>
     <string name="a_tiny_blue_world">A tiny blue world drifting through the endless dark.</string>
     <string name="starts_in_background">starts in background</string>
+    <string name="our_solar_system">Our Solar System</string>
+    <string name="earth_is_only_one_small_part_of_a_much_larger_story">Earth is only one small part of a much larger story.</string>
+    <string name="additional_info">Additional info</string>
+    <string name="you_would_weigh">You Would Weigh</string>
+    <string name="one_day">One Day</string>
+    <string name="temperature">Temperature</string>
 </resources>
