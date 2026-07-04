@@ -1,8 +1,8 @@
 package com.thechance.solarsystem
 
 import android.os.Bundle
-import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
@@ -20,13 +20,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,7 +47,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -58,6 +55,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -68,20 +66,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thechance.solarsystem.ui.theme.SolarSystemTheme
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            navigationBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb())
+        )
         setContent {
             SolarSystemTheme {
                 ActivityContent()
@@ -130,16 +127,24 @@ data class Planet(
 }
 
 class ScrollConnection(
-    density: Density,
-    private val screenSize: DpSize,
-    private val systemBarsPadding: PaddingValues
+//    density: Density,
+//    private val screenSize: DpSize,
+//    private val systemBarsPadding: PaddingValues,
+    private val earthStartYTranslation: Float,
+    private val earthMaxScale: Float,
+    private val earthEnterMinTextYPosition: Float,
+    private val maxExitTextYPosition: Float,
+    private val maxEnterTextYPosition: Float,
+    private val earthEndYTranslation: Float,
+    private val screenHeightInFloat: Float,
+    private val maxSwipeToDeleteYTranslation: Float
 ) {
+    private val progress = Animatable(0f)
     val earthYTranslation: Float
         get() = (earthStartYTranslation + (earthEndYTranslation - earthStartYTranslation) * progress.value).coerceIn(
             earthEndYTranslation,
             earthStartYTranslation
         )
-    val progress = Animatable(0f)
     val earthScale: Float
         get() = (earthMaxScale - progress.value * (earthMaxScale - 1)).coerceIn(1f, earthMaxScale)
     val earthExitTextYPosition: Float
@@ -157,13 +162,16 @@ class ScrollConnection(
         get() = (-screenHeightInFloat * progress.value).coerceIn(-screenHeightInFloat, 0f)
 
     val swipeToDeleteTranslationY: Float
-        get() = (maxSwipeToDeleteYTranslation * progress.value).coerceIn(0f, maxSwipeToDeleteYTranslation)
+        get() = (maxSwipeToDeleteYTranslation * progress.value).coerceIn(
+            0f,
+            maxSwipeToDeleteYTranslation
+        )
 
     suspend fun onScroll(delta: Float): Float {
         val newEarthYTranslation = earthYTranslation + delta
         val newProgress =
             ((newEarthYTranslation - earthStartYTranslation) / (earthEndYTranslation - earthStartYTranslation)).coerceIn(
-                -1f,
+                0f,
                 1f
             )
         progress.snapTo(newProgress)
@@ -171,56 +179,105 @@ class ScrollConnection(
     }
 
     suspend fun onStopScrolling() {
-        Log.i("progress.value: ", progress.value.toString())
         progress.animateTo(
             targetValue = if (progress.value > 0.5f) 1f else 0f,
             animationSpec = spring(
                 stiffness = 16f,
-                dampingRatio = 0.6f
+                dampingRatio = 0.75f
             )
         )
     }
 
-    private val earthStartYTranslation = with(density) {
-        (124.dp + screenSize.height / 2 * 0.3f).toPx()
+    suspend fun onStopScrollingUp() {
+        progress.animateTo(
+            targetValue = 0f,
+            animationSpec = spring(
+                stiffness = 16f,
+                dampingRatio = 0.75f
+            )
+        )
     }
-    private val earthMaxScale = (screenSize.height * 0.805f) / 200.dp
-    private val earthEnterMinTextYPosition = with(density) { -280.dp.toPx() }
-    private val maxExitTextYPosition = with(density) { 326.dp.toPx() }
 
-    private val maxEnterTextYPosition = with(density) { 286.dp.toPx() }
-    private val earthEndYTranslation = with(density) {
-        (-screenSize.height / 2 + 160.dp).toPx()
-    }
-    private val screenHeightInFloat = with(density) { screenSize.height.toPx() }
-    private val maxSwipeToDeleteYTranslation = with(density) {
-        176.dp.toPx()+ 24.dp.toPx() * 3 + 16.sp.toPx() + systemBarsPadding.calculateBottomPadding().toPx()
+    suspend fun onStopScrollingDown() {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                stiffness = 16f,
+                dampingRatio = 0.75f
+            )
+        )
     }
 }
 
 @Composable
-private fun ActivityContent() {
+fun rememberScrollConnection(): ScrollConnection {
     val density = LocalDensity.current
-    val window = LocalWindowInfo.current
-    val systemBarsPaddingValues = WindowInsets.systemBars.asPaddingValues(density)
-    val scope = rememberCoroutineScope()
-    val scrollConnection = remember {
+    val screenSize = LocalWindowInfo.current.containerDpSize
+    val systemBarsPadding = WindowInsets.systemBars.asPaddingValues(density)
+    val earthStartYTranslation = with(density) {
+        (124.dp + screenSize.height / 2 + systemBarsPadding.calculateBottomPadding()).toPx()
+    }
+    val earthMaxScale = screenSize.width * 1.79f / 200.dp
+    val earthEnterMinTextYPosition = with(density) { -280.dp.toPx() }
+    val maxExitTextYPosition = with(density) { 326.dp.toPx() }
+
+    val maxEnterTextYPosition = with(density) { 286.dp.toPx() }
+    val earthEndYTranslation = with(density) { 36.dp.toPx() }
+    val screenHeightInFloat = with(density) { screenSize.height.toPx() }
+    val maxSwipeToDeleteYTranslation = with(density) {
+        176.dp.toPx() + 24.dp.toPx() * 3 + 16.sp.toPx() + systemBarsPadding.calculateBottomPadding()
+            .toPx()
+    }
+
+    return remember(
+        earthStartYTranslation,
+        earthMaxScale,
+        earthEnterMinTextYPosition,
+        maxExitTextYPosition,
+        maxEnterTextYPosition,
+        earthEndYTranslation,
+        screenHeightInFloat,
+        maxSwipeToDeleteYTranslation
+    ) {
         ScrollConnection(
-            screenSize = window.containerDpSize,
-            density = density,
-            systemBarsPadding = systemBarsPaddingValues
+            earthStartYTranslation = earthStartYTranslation,
+            earthMaxScale = earthMaxScale,
+            earthEnterMinTextYPosition = earthEnterMinTextYPosition,
+            maxExitTextYPosition = maxExitTextYPosition,
+            maxEnterTextYPosition = maxEnterTextYPosition,
+            earthEndYTranslation = earthEndYTranslation,
+            screenHeightInFloat = screenHeightInFloat,
+            maxSwipeToDeleteYTranslation = maxSwipeToDeleteYTranslation
         )
     }
+}
+
+@Composable
+private fun ActivityContent(
+    interactionSource: MutableInteractionSource = MutableInteractionSource()
+) {
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current
+    val scope = rememberCoroutineScope()
+    val scrollConnection = rememberScrollConnection()
+    var job: Job? = null
     val scrollState = rememberScrollableState { delta ->
-        scope.launch { scrollConnection.onScroll(delta) }
+        job = scope.launch {
+            scrollConnection.onScroll(delta)
+        }
         delta
     }
 
-    LaunchedEffect(scrollState) {
+    LaunchedEffect(scrollConnection) {
         snapshotFlow { scrollState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collectLatest { isScrolling ->
-                if (!isScrolling) scrollConnection.onStopScrolling()
+            .collect {
+                if (!it) {
+                    scope.launch {
+                        job?.cancel()
+                        if (scrollState.lastScrolledForward) scrollConnection.onStopScrollingUp()
+                        if (scrollState.lastScrolledBackward) scrollConnection.onStopScrollingDown()
+                    }
+                }
             }
     }
 
@@ -228,7 +285,11 @@ private fun ActivityContent() {
         modifier = Modifier
             .background(color = Color(0xFF0D0608))
             .fillMaxSize()
-            .scrollable(scrollState, Orientation.Vertical)
+            .scrollable(
+                scrollState,
+                Orientation.Vertical,
+                interactionSource = interactionSource
+            )
     ) {
         Box(
             Modifier
@@ -282,26 +343,48 @@ private fun ActivityContent() {
                         alpha = scrollConnection.starsAlpha
                     }
             )
-
-            PlanetImage(
-                painter = painterResource(R.drawable.earth),
-                contentDescription = stringResource(R.string.earth),
-                shadowColor = Color(0x404197E7),
-                shadowYOffset = (12).dp,
-                blurRadius = 25.dp,
-                shadowShape = CircleShape,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(200.dp)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxSize()
                     .graphicsLayer {
                         translationY = scrollConnection.earthYTranslation
-                        scaleX = scrollConnection.earthScale
-                        scaleY = scrollConnection.earthScale
-                        shape = CircleShape
-                        clip = true
-                        alpha = scrollConnection.earthAlpha
                     }
-            )
+            ) {
+                PlanetImage(
+                    painter = painterResource(R.drawable.earth),
+                    contentDescription = stringResource(R.string.earth),
+                    shadowColor = Color(0x404197E7),
+                    shadowYOffset = (12).dp,
+                    blurRadius = 25.dp,
+                    shadowShape = CircleShape,
+                    shadowAlpha = 0.1f,
+                    modifier = Modifier
+                        .size(200.dp)
+                        .graphicsLayer {
+                            scaleX = scrollConnection.earthScale
+                            scaleY = scrollConnection.earthScale
+                            shape = CircleShape
+                            clip = true
+                            alpha = scrollConnection.earthAlpha
+                        }
+                )
+
+
+                Column(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationY = scrollConnection.earthYTranslation - 16.dp.toPx()
+                        }) {
+                    planets.forEach {
+                        PlanetCard(
+                            planet = it
+                        )
+                    }
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -312,6 +395,7 @@ private fun ActivityContent() {
             ) {
                 SingleLineText(
                     text = stringResource(R.string.our_solar_system),
+                    color = Color.White.copy(0.88f),
                     style = TextStyle(
                         //todo font family Rubik
                         fontWeight = FontWeight.Bold,
@@ -328,7 +412,7 @@ private fun ActivityContent() {
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 2,
                     textAlign = TextAlign.Center,
-                    color = Color.White,
+                    color = Color.White.copy(0.8f),
                     style = TextStyle(
                         //todo font family Lily Script One
                         fontWeight = FontWeight.Normal,
@@ -349,6 +433,7 @@ private fun ActivityContent() {
             ) {
                 SingleLineText(
                     text = stringResource(R.string.earth),
+                    color = Color.White.copy(0.88f),
                     style = TextStyle(
                         //todo font family Rubik
                         fontWeight = FontWeight.Bold,
@@ -365,7 +450,7 @@ private fun ActivityContent() {
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 2,
                     textAlign = TextAlign.Center,
-                    color = Color.White,
+                    color = Color.White.copy(0.8f),
                     style = TextStyle(
                         //todo font family Lily Script One
                         fontWeight = FontWeight.Normal,
@@ -394,75 +479,59 @@ private fun ActivityContent() {
 @Composable
 private fun PlanetCard(
     planet: Planet,
+    modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(20.dp),
     borderColor: Color = Color(0XFF2F2E2E),
     backgroundColor: Color = Color(0XCC0B1223)
 ) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier
-            .clip(shape)
-            .border(width = (0.5).dp, color = borderColor)
-            .background(color = backgroundColor)
-            .fillMaxWidth()
-            .height(242.dp)
-            .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
-    ) {
-        PlanetCardHeader(
-            name = planet.name,
-            description = planet.description,
-            shadowColor = planet.shadowColor,
-            painter = painterResource(planet.imageId),
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        PlanetInfoRow(
-            firstVariantImage = ImageVector.vectorResource(planet.weight.imageId),
-            firstVariantTitle = stringResource(planet.weight.titleId),
-            firstVariantValue = planet.weight.displayWeightValue(),
-            secondVariantImage = ImageVector.vectorResource(planet.dayHours.imageId),
-            secondVariantTitle = stringResource(planet.dayHours.titleId),
-            secondVariantValue = "${planet.dayHours.dayHours} ${stringResource(R.string.hours)}",
-        )
-        Box(
-            Modifier
-                .background(color = Color.White.copy(0.16f))
-                .height((0.5).dp)
-                .fillMaxWidth()
-        )
-        PlanetInfoRow(
-            firstVariantImage = ImageVector.vectorResource(planet.temperature.imageId),
-            firstVariantTitle = stringResource(planet.temperature.titleId),
-            firstVariantValue = planet.weight.displayWeightValue(),
-            secondVariantImage = ImageVector.vectorResource(planet.additionalInfo.imageId),
-            secondVariantTitle = stringResource(planet.additionalInfo.titleId),
-            secondVariantValue = planet.additionalInfo.value,
-        )
-    }
-}
-
-@Composable
-private fun PlanetCardHeader(
-    name: String,
-    description: String,
-    shadowColor: Color,
-    painter: Painter,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
-        modifier = modifier
-    ) {
-        PlanetImage(
-            contentDescription = name,
-            painter = painter,
-            shadowColor = shadowColor,
+    Box(modifier.padding(start = 20.dp, end = 12.dp)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier
-                .offset(y = (-16).dp)
+                .offset(y = 16.dp)
+                .border(width = (0.5).dp, color = borderColor, shape = shape)
+                .background(color = backgroundColor, shape = shape)
+                .fillMaxWidth()
+                .height(242.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
+        ) {
+            PlanetNameAndDescriptionColumn(
+                name = planet.name,
+                description = planet.description,
+                modifier = Modifier.padding(start = 137.dp, top = 14.dp)
+            )
+            PlanetInfoRow(
+                firstVariantImage = ImageVector.vectorResource(planet.weight.imageId),
+                firstVariantTitle = stringResource(planet.weight.titleId),
+                firstVariantValue = planet.weight.displayWeightValue(),
+                secondVariantImage = ImageVector.vectorResource(planet.dayHours.imageId),
+                secondVariantTitle = stringResource(planet.dayHours.titleId),
+                secondVariantValue = "${planet.dayHours.dayHours} ${stringResource(R.string.hours)}",
+                modifier = Modifier.padding(top = 38.dp)
+            )
+            Box(
+                Modifier
+                    .padding(horizontal = 16.dp)
+                    .background(color = Color.White.copy(0.16f))
+                    .height((0.5).dp)
+                    .fillMaxWidth()
+            )
+            PlanetInfoRow(
+                firstVariantImage = ImageVector.vectorResource(planet.temperature.imageId),
+                firstVariantTitle = stringResource(planet.temperature.titleId),
+                firstVariantValue = planet.weight.displayWeightValue(),
+                secondVariantImage = ImageVector.vectorResource(planet.additionalInfo.imageId),
+                secondVariantTitle = stringResource(planet.additionalInfo.titleId),
+                secondVariantValue = planet.additionalInfo.value,
+            )
+        }
+        PlanetImage(
+            contentDescription = planet.name,
+            painter = painterResource(planet.imageId),
+            shadowColor = planet.shadowColor,
+            modifier = Modifier
+                .padding(start = 16.dp)
                 .size(112.dp, 104.dp)
-        )
-        PlanetNameAndDescriptionColumn(
-            name = name,
-            description = description
         )
     }
 }
@@ -489,6 +558,7 @@ private fun PlanetInfoRow(
         )
         Box(
             Modifier
+                .padding(horizontal = 16.dp)
                 .background(color = Color.White.copy(0.16f))
                 .size((0.5).dp, 30.dp)
         )
@@ -510,7 +580,7 @@ private fun PlanetImage(
     blurRadius: Dp = 100.dp,
     shadowYOffset: Dp = 0.dp,
     shadowXOffset: Dp = 0.dp,
-    shadowAlpha: Float = 0.1f,
+    shadowAlpha: Float = 1f,
     shadowShape: Shape = RectangleShape
 ) {
     Image(
@@ -529,13 +599,14 @@ private fun PlanetImage(
 @Composable
 private fun SingleLineText(
     text: String,
+    color: Color,
     style: TextStyle,
     modifier: Modifier = Modifier,
     overflow: TextOverflow = TextOverflow.Ellipsis
 ) {
     Text(
         text = text,
-        color = Color.White,
+        color = color,
         overflow = overflow,
         maxLines = 1,
         style = style,
@@ -557,8 +628,8 @@ private fun PlanetInfo(
         Icon(
             imageVector = image,
             contentDescription = value,
+            tint = Color.White.copy(0.66f),
             modifier = Modifier
-                .padding(vertical = 6.dp)
                 .size(20.dp)
                 .align(Alignment.CenterVertically)
         )
@@ -570,7 +641,7 @@ private fun PlanetInfo(
 }
 
 @Composable
-private fun ColumnScope.Arrows() {
+private fun Arrows() {
     val infiniteTransition = rememberInfiniteTransition(label = "arrows alpha")
     val bottomArrowAlpha by infiniteTransition.animateFloat(
         initialValue = 0.4f,
@@ -628,9 +699,9 @@ private fun ColumnScope.Arrows() {
     )
     SingleLineText(
         text = "Swipe up to explore",
+        color = Color.White,
         style = TextStyle(
             //todo fontFamily Rubik
-            color = Color.White,
             fontWeight = FontWeight.Medium,
             fontSize = 16.sp,
             letterSpacing = (0.25).sp
@@ -639,35 +710,35 @@ private fun ColumnScope.Arrows() {
 }
 
 @Composable
-private fun RowScope.PlanetNameAndDescriptionColumn(
+private fun PlanetNameAndDescriptionColumn(
     name: String,
-    description: String
+    description: String,
+    modifier: Modifier = Modifier
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.weight(1f)
+        modifier = modifier
     ) {
         SingleLineText(
             text = name,
+            color = Color.White.copy(0.88f),
             style = TextStyle(
                 //todo fontFamily Rubik
-                color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 letterSpacing = (0.25).sp
-            ),
-            modifier = Modifier.weight(1f)
+            )
         )
         SingleLineText(
             text = description,
+            color = Color.White.copy(0.66f),
             style = TextStyle(
                 //todo fontFamily Rubik
                 color = Color.White,
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.sp,
                 letterSpacing = (0.25).sp
-            ),
-            modifier = Modifier.weight(1f)
+            )
         )
     }
 }
@@ -680,25 +751,23 @@ private fun PlanetInfoTitleAndValueColumn(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SingleLineText(
             text = title,
+            color = Color.White.copy(0.66f),
             style = TextStyle(
                 //todo fontFamily Rubik
-                color = Color.White,
                 fontWeight = FontWeight.Normal,
                 fontSize = 12.sp,
                 letterSpacing = (0.25).sp
-            ),
-            modifier = Modifier.weight(1f)
+            )
         )
         SingleLineText(
             text = value,
+            color = Color.White.copy(0.88f),
             style = TextStyle(
                 //todo fontFamily Rubik
-                color = Color.White,
                 fontWeight = FontWeight.Medium,
                 fontSize = 12.sp,
                 letterSpacing = (0.25).sp
-            ),
-            modifier = Modifier.weight(1f)
+            )
         )
     }
 }
