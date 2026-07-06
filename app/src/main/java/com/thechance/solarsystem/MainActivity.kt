@@ -1,26 +1,31 @@
 package com.thechance.solarsystem
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.InfiniteRepeatableSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.rememberScrollableState
-import androidx.compose.foundation.gestures.scrollable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,22 +40,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.foundation.scrollableArea
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -70,8 +79,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thechance.solarsystem.ui.theme.SolarSystemTheme
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,9 +134,6 @@ data class Planet(
 }
 
 class ScrollConnection(
-//    density: Density,
-//    private val screenSize: DpSize,
-//    private val systemBarsPadding: PaddingValues,
     private val earthStartYTranslation: Float,
     private val earthMaxScale: Float,
     private val earthEnterMinTextYPosition: Float,
@@ -137,75 +141,62 @@ class ScrollConnection(
     private val maxEnterTextYPosition: Float,
     private val earthEndYTranslation: Float,
     private val screenHeightInFloat: Float,
-    private val maxSwipeToDeleteYTranslation: Float
+    private val maxSwipeToExploreTextTranslation: Float
 ) {
-    private val progress = Animatable(0f)
+    var progress by mutableFloatStateOf(0f)
+        private set
+    var lastDragForward by mutableStateOf(false)
+        private set
+
+    val earthYTranslationRange = earthEndYTranslation - earthStartYTranslation
     val earthYTranslation: Float
-        get() = (earthStartYTranslation + (earthEndYTranslation - earthStartYTranslation) * progress.value).coerceIn(
-            earthEndYTranslation,
-            earthStartYTranslation
-        )
+        get() = earthStartYTranslation + earthYTranslationRange * progress
     val earthScale: Float
-        get() = (earthMaxScale - progress.value * (earthMaxScale - 1)).coerceIn(1f, earthMaxScale)
+        get() = earthMaxScale - progress * (earthMaxScale - 1)
     val earthExitTextYPosition: Float
-        get() = (maxExitTextYPosition * progress.value).coerceIn(0f, maxExitTextYPosition)
+        get() = maxExitTextYPosition * progress
     val earthEnterTextYPosition: Float
-        get() = (earthEnterMinTextYPosition + (maxEnterTextYPosition) * progress.value).coerceIn(
-            earthEnterMinTextYPosition,
-            maxEnterTextYPosition
-        )
+        get() = earthEnterMinTextYPosition + (maxEnterTextYPosition) * progress
     val starsAlpha: Float
-        get() = (0.66f + (progress.value * 0.34f)).coerceIn(0.66f, 1f)
+        get() = 0.66f + progress * 0.34f
     val earthAlpha: Float
-        get() = (1f - progress.value * 0.5f).coerceIn(0.5f, 1f)
+        get() = 1f - progress * 0.5f
     val backgroundYTranslation: Float
-        get() = (-screenHeightInFloat * progress.value).coerceIn(-screenHeightInFloat, 0f)
+        get() = (-screenHeightInFloat * progress).coerceIn(-screenHeightInFloat, 0f)
 
-    val swipeToDeleteTranslationY: Float
-        get() = (maxSwipeToDeleteYTranslation * progress.value).coerceIn(
-            0f,
-            maxSwipeToDeleteYTranslation
-        )
+    val swipeToExploreTextTranslationY: Float
+        get() = maxSwipeToExploreTextTranslation * progress
 
-    suspend fun onScroll(delta: Float): Float {
+    fun onDrag(delta: Float) {
+        lastDragForward = delta > 0
         val newEarthYTranslation = earthYTranslation + delta
-        val newProgress =
-            ((newEarthYTranslation - earthStartYTranslation) / (earthEndYTranslation - earthStartYTranslation)).coerceIn(
+        progress =
+            ((newEarthYTranslation - earthStartYTranslation) / earthYTranslationRange).coerceIn(
                 0f,
                 1f
             )
-        progress.snapTo(newProgress)
-        return 0f
     }
 
-    suspend fun onStopScrolling() {
-        progress.animateTo(
-            targetValue = if (progress.value > 0.5f) 1f else 0f,
-            animationSpec = spring(
-                stiffness = 16f,
-                dampingRatio = 0.75f
+    suspend fun onDragStopped(initialVelocity: Float) {
+        Log.i("filling called", "with progress $progress")
+        val animationState =
+            AnimationState(
+                initialValue = progress,
+                initialVelocity = initialVelocity,
+                isRunning = true
             )
-        )
-    }
-
-    suspend fun onStopScrollingUp() {
-        progress.animateTo(
-            targetValue = 0f,
-            animationSpec = spring(
-                stiffness = 16f,
-                dampingRatio = 0.75f
-            )
-        )
-    }
-
-    suspend fun onStopScrollingDown() {
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                stiffness = 16f,
-                dampingRatio = 0.75f
-            )
-        )
+        if (progress != 0f && progress != 1f) {
+            animationState.animateTo(
+                targetValue = if (lastDragForward) 0f else 1f,
+                animationSpec = spring(
+                    stiffness = 16f,
+                    dampingRatio = 0.75f
+                ),
+                sequentialAnimation = true
+            ) {
+                progress = value
+            }
+        }
     }
 }
 
@@ -220,7 +211,6 @@ fun rememberScrollConnection(): ScrollConnection {
     val earthMaxScale = screenSize.width * 1.79f / 200.dp
     val earthEnterMinTextYPosition = with(density) { -280.dp.toPx() }
     val maxExitTextYPosition = with(density) { 326.dp.toPx() }
-
     val maxEnterTextYPosition = with(density) { 286.dp.toPx() }
     val earthEndYTranslation = with(density) { 36.dp.toPx() }
     val screenHeightInFloat = with(density) { screenSize.height.toPx() }
@@ -247,49 +237,67 @@ fun rememberScrollConnection(): ScrollConnection {
             maxEnterTextYPosition = maxEnterTextYPosition,
             earthEndYTranslation = earthEndYTranslation,
             screenHeightInFloat = screenHeightInFloat,
-            maxSwipeToDeleteYTranslation = maxSwipeToDeleteYTranslation
+            maxSwipeToExploreTextTranslation = maxSwipeToDeleteYTranslation
         )
     }
 }
 
+class FillingBehaviorAdapter(
+    private val flingBehavior: FlingBehavior,
+    private val flingSpec: DecayAnimationSpec<Float>,
+    private val scrollConnection: ScrollConnection
+) : FlingBehavior {
+    override suspend fun ScrollScope.performFling(
+        initialVelocity: Float
+    ): Float {
+        val velocity = flingBehavior.run { performFling(initialVelocity) }
+        scrollConnection.onDragStopped(velocity)
+        return velocity
+    }
+
+}
+
 @Composable
-private fun ActivityContent(
-    interactionSource: MutableInteractionSource = MutableInteractionSource()
-) {
+private fun ActivityContent() {
     val density = LocalDensity.current
     val window = LocalWindowInfo.current
-    val scope = rememberCoroutineScope()
     val scrollConnection = rememberScrollConnection()
-    var job: Job? = null
+//    val scrollState = rememberDraggableState { delta ->
+//        scrollConnection.onDrag(delta)
+//    }
     val scrollState = rememberScrollableState { delta ->
-        job = scope.launch {
-            scrollConnection.onScroll(delta)
-        }
+        scrollConnection.onDrag(delta)
         delta
     }
-
-    LaunchedEffect(scrollConnection) {
-        snapshotFlow { scrollState.isScrollInProgress }
-            .collect {
-                if (!it) {
-                    scope.launch {
-                        job?.cancel()
-                        if (scrollState.lastScrolledForward) scrollConnection.onStopScrollingUp()
-                        if (scrollState.lastScrolledBackward) scrollConnection.onStopScrollingDown()
-                    }
-                }
-            }
+    val flingSpec = rememberSplineBasedDecay<Float>()
+    val scrollableDefaultFillingBehavior = ScrollableDefaults.flingBehavior()
+    val flingBehaviorAdapter = remember(
+        scrollableDefaultFillingBehavior,
+        flingSpec,
+        scrollConnection
+    ) {
+        FillingBehaviorAdapter(
+            scrollableDefaultFillingBehavior,
+            flingSpec,
+            scrollConnection
+        )
     }
-
     Box(
         modifier = Modifier
-            .background(color = Color(0xFF0D0608))
             .fillMaxSize()
-            .scrollable(
-                scrollState,
-                Orientation.Vertical,
-                interactionSource = interactionSource
+            .background(color = Color(0xFF0D0608))
+            .scrollableArea(
+                orientation = Orientation.Vertical,
+                state = scrollState,
+                reverseScrolling = true,
+                overscrollEffect = rememberOverscrollEffect(),
+                flingBehavior = flingBehaviorAdapter
             )
+//            .draggable(
+//                orientation = Orientation.Vertical,
+//                state = scrollState,
+//                onDragStopped = { scrollConnection.onDragStopped(it) }
+//            )
     ) {
         Box(
             Modifier
@@ -352,31 +360,35 @@ private fun ActivityContent(
                         translationY = scrollConnection.earthYTranslation
                     }
             ) {
-                PlanetImage(
-                    painter = painterResource(R.drawable.earth),
-                    contentDescription = stringResource(R.string.earth),
-                    shadowColor = Color(0x404197E7),
-                    shadowYOffset = (12).dp,
-                    blurRadius = 25.dp,
-                    shadowShape = CircleShape,
-                    shadowAlpha = 0.1f,
-                    modifier = Modifier
-                        .size(200.dp)
-                        .graphicsLayer {
-                            scaleX = scrollConnection.earthScale
-                            scaleY = scrollConnection.earthScale
-                            shape = CircleShape
-                            clip = true
-                            alpha = scrollConnection.earthAlpha
-                        }
-                )
+                key(R.drawable.earth) {
+                    PlanetImage(
+                        painter = painterResource(R.drawable.earth),
+                        contentDescription = stringResource(R.string.earth),
+                        shadowColor = Color(0x404197E7),
+                        shadowYOffset = (12).dp,
+                        blurRadius = 25.dp,
+                        shadowShape = CircleShape,
+                        shadowAlpha = 0.1f,
+                        modifier = Modifier
+                            .size(200.dp)
+                            .graphicsLayer {
+                                scaleX = scrollConnection.earthScale
+                                scaleY = scrollConnection.earthScale
+                                shape = CircleShape
+                                clip = true
+                                alpha = scrollConnection.earthAlpha
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                    )
+                }
 
 
                 Column(
                     modifier = Modifier
                         .graphicsLayer {
                             translationY = scrollConnection.earthYTranslation - 16.dp.toPx()
-                        }) {
+                        }
+                ) {
                     planets.forEach {
                         PlanetCard(
                             planet = it
@@ -467,7 +479,7 @@ private fun ActivityContent(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .graphicsLayer {
-                        translationY = scrollConnection.swipeToDeleteTranslationY
+                        translationY = scrollConnection.swipeToExploreTextTranslationY
                     }
             ) {
                 Arrows()
