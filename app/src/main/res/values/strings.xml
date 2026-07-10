@@ -2,7 +2,7 @@
     <string name="app_name">Solar System</string>
     <string name="hours">Hours</string>
     <string name="earth">Earth</string>
-    <string name="a_tiny_blue_world">A tiny blue world drifting through the endless dark.</string>
+    <string name="a_tiny_blue_world">A tiny blue world drifting\nthrough the endless dark.</string>
     <string name="starts_in_background">starts in background</string>
     <string name="our_solar_system">Our Solar System</string>
     <string name="earth_is_only_one_small_part_of_a_much_larger_story">Earth is only one small part of a much larger story.</string>

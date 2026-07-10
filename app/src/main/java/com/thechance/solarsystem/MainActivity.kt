@@ -9,7 +9,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.AnimationState
-import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.InfiniteRepeatableSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -17,7 +16,6 @@ import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,19 +38,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.scrollableArea
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.annotation.FrequentlyChangingValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.dropShadow
@@ -60,12 +60,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -77,8 +77,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.fastRoundToInt
+import com.thechance.solarsystem.ui.theme.LilyScriptFontFamily
+import com.thechance.solarsystem.ui.theme.RubikFontFamily
 import com.thechance.solarsystem.ui.theme.SolarSystemTheme
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -135,7 +140,7 @@ data class Planet(
 
 class ScrollConnection(
     private val earthStartYTranslation: Float,
-    private val earthMaxScale: Float,
+    val earthMaxScale: Float,
     private val earthEnterMinTextYPosition: Float,
     private val maxExitTextYPosition: Float,
     private val maxEnterTextYPosition: Float,
@@ -148,9 +153,35 @@ class ScrollConnection(
     var lastDragForward by mutableStateOf(false)
         private set
 
+    @get:FrequentlyChangingValue
+    var scrollValue by mutableFloatStateOf(0f)
+        private set
+
+    val planetColumnTranslationValue: Int
+        get() = (scrollValue + earthYTranslationRange)
+            .coerceAtLeast(0f)
+            .fastRoundToInt()
+
+    var maxValue: Int
+        get() = _maxValueState.intValue
+        set(newMax) {
+            _maxValueState.intValue = newMax
+            Snapshot.withoutReadObservation {
+                if (scrollValue > newMax) {
+                    scrollValue = newMax.toFloat()
+                }
+            }
+        }
+    private var _maxValueState = mutableIntStateOf(Int.MAX_VALUE)
+
     val earthYTranslationRange = earthEndYTranslation - earthStartYTranslation
     val earthYTranslation: Float
-        get() = earthStartYTranslation + earthYTranslationRange * progress
+        get() = (earthStartYTranslation - scrollValue).coerceIn(
+            earthEndYTranslation,
+            earthStartYTranslation
+        )
+
+    //        get() = earthStartYTranslation + earthYTranslationRange * progress
     val earthScale: Float
         get() = earthMaxScale - progress * (earthMaxScale - 1)
     val earthExitTextYPosition: Float
@@ -169,16 +200,11 @@ class ScrollConnection(
 
     fun onDrag(delta: Float) {
         lastDragForward = delta > 0
-        val newEarthYTranslation = earthYTranslation + delta
-        progress =
-            ((newEarthYTranslation - earthStartYTranslation) / earthYTranslationRange).coerceIn(
-                0f,
-                1f
-            )
+        scrollValue = (scrollValue - delta).coerceIn(0f, maxValue.toFloat())
+        progress = (-scrollValue / earthYTranslationRange).coerceIn(0f, 1f)
     }
 
     suspend fun onDragStopped(initialVelocity: Float) {
-        Log.i("filling called", "with progress $progress")
         val animationState =
             AnimationState(
                 initialValue = progress,
@@ -195,6 +221,7 @@ class ScrollConnection(
                 sequentialAnimation = true
             ) {
                 progress = value
+                scrollValue = -earthYTranslationRange * value
             }
         }
     }
@@ -244,7 +271,6 @@ fun rememberScrollConnection(): ScrollConnection {
 
 class FillingBehaviorAdapter(
     private val flingBehavior: FlingBehavior,
-    private val flingSpec: DecayAnimationSpec<Float>,
     private val scrollConnection: ScrollConnection
 ) : FlingBehavior {
     override suspend fun ScrollScope.performFling(
@@ -262,26 +288,21 @@ private fun ActivityContent() {
     val density = LocalDensity.current
     val window = LocalWindowInfo.current
     val scrollConnection = rememberScrollConnection()
-//    val scrollState = rememberDraggableState { delta ->
-//        scrollConnection.onDrag(delta)
-//    }
     val scrollState = rememberScrollableState { delta ->
         scrollConnection.onDrag(delta)
         delta
     }
-    val flingSpec = rememberSplineBasedDecay<Float>()
     val scrollableDefaultFillingBehavior = ScrollableDefaults.flingBehavior()
     val flingBehaviorAdapter = remember(
         scrollableDefaultFillingBehavior,
-        flingSpec,
         scrollConnection
     ) {
         FillingBehaviorAdapter(
             scrollableDefaultFillingBehavior,
-            flingSpec,
             scrollConnection
         )
     }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -290,14 +311,8 @@ private fun ActivityContent() {
                 orientation = Orientation.Vertical,
                 state = scrollState,
                 reverseScrolling = true,
-                overscrollEffect = rememberOverscrollEffect(),
                 flingBehavior = flingBehaviorAdapter
             )
-//            .draggable(
-//                orientation = Orientation.Vertical,
-//                state = scrollState,
-//                onDragStopped = { scrollConnection.onDragStopped(it) }
-//            )
     ) {
         Box(
             Modifier
@@ -382,17 +397,63 @@ private fun ActivityContent() {
                     )
                 }
 
-
-                Column(
+                Layout(
+                    content = {
+                        planets.forEach { planet ->
+                            PlanetCard(planet = planet)
+                        }
+                    },
                     modifier = Modifier
                         .graphicsLayer {
-                            translationY = scrollConnection.earthYTranslation - 16.dp.toPx()
+                            translationY = lerp(
+                                start = 124.dp + 100.dp * (scrollConnection.earthMaxScale - 1),
+                                stop = 6.dp,
+                                fraction = scrollConnection.progress
+                            ).toPx()
                         }
-                ) {
-                    planets.forEach {
-                        PlanetCard(
-                            planet = it
-                        )
+                ) { measurables, constraints ->
+                    var totalHeight = 0
+                    val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+                    val placeables = measurables.map { measurable ->
+                        val placeable = measurable.measure(childConstraints)
+                        totalHeight += placeable.height + 18.dp.roundToPx()
+                        placeable
+                    }
+                    val lastPlaceableHeight = placeables.last().height
+                    val viewportHeight = constraints.maxHeight
+                    scrollConnection.maxValue =
+                        (totalHeight
+                                - viewportHeight
+                                + lastPlaceableHeight
+                                - scrollConnection.earthYTranslationRange.roundToInt()
+                                + 12.dp.roundToPx()
+                                ).coerceAtLeast(0)
+                    layout(constraints.maxWidth, viewportHeight) {
+                        val scrollY = scrollConnection.planetColumnTranslationValue
+                        Log.i("scrollState", scrollY.toString())
+                        var placeableLayoutPositionY = 0
+                        var maxScrollForItem = 0
+                        placeables.forEachIndexed { index, placeable ->
+                            val newTranslationY = -(scrollY
+                                .coerceAtMost(maxScrollForItem)
+                                .toFloat()
+                                    )
+                            maxScrollForItem += placeable.height + 2.dp.roundToPx()
+                            val newAlpha = (index + 1f) - ((index + 0.66f) * scrollY / maxScrollForItem.toFloat()).coerceIn(
+                                0f,
+                                index + 0.66f
+                            )
+                            Log.i("newAlpha", "scroll $scrollY")
+                            Log.i("newAlpha", "${placeable.hashCode()} $newAlpha")
+                            placeable.placeRelativeWithLayer(
+                                x = 0,
+                                y = placeableLayoutPositionY,
+                            ) {
+                                translationY = newTranslationY
+                                alpha = newAlpha
+                            }
+                            placeableLayoutPositionY += placeable.height + 16.dp.roundToPx()
+                        }
                     }
                 }
             }
@@ -409,7 +470,7 @@ private fun ActivityContent() {
                     text = stringResource(R.string.our_solar_system),
                     color = Color.White.copy(0.88f),
                     style = TextStyle(
-                        //todo font family Rubik
+                        fontFamily = RubikFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 24.sp,
                         lineHeight = 24.sp,
@@ -426,13 +487,15 @@ private fun ActivityContent() {
                     textAlign = TextAlign.Center,
                     color = Color.White.copy(0.8f),
                     style = TextStyle(
-                        //todo font family Lily Script One
+                        fontFamily = LilyScriptFontFamily,
                         fontWeight = FontWeight.Normal,
                         fontSize = 16.sp,
                         lineHeight = 16.sp,
                         letterSpacing = (0.25).sp
                     ),
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(start = 20.dp, end = 12.dp)
                 )
             }
             Column(
@@ -447,7 +510,7 @@ private fun ActivityContent() {
                     text = stringResource(R.string.earth),
                     color = Color.White.copy(0.88f),
                     style = TextStyle(
-                        //todo font family Rubik
+                        fontFamily = RubikFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 64.sp,
                         lineHeight = 64.sp,
@@ -464,10 +527,9 @@ private fun ActivityContent() {
                     textAlign = TextAlign.Center,
                     color = Color.White.copy(0.8f),
                     style = TextStyle(
-                        //todo font family Lily Script One
+                        fontFamily = LilyScriptFontFamily,
                         fontWeight = FontWeight.Normal,
                         fontSize = 16.sp,
-                        lineHeight = 16.sp,
                         letterSpacing = (0.25).sp
                     ),
                     modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -541,6 +603,7 @@ private fun PlanetCard(
             contentDescription = planet.name,
             painter = painterResource(planet.imageId),
             shadowColor = planet.shadowColor,
+            shadowAlpha = 0.5f,
             modifier = Modifier
                 .padding(start = 16.dp)
                 .size(112.dp, 104.dp)
@@ -589,11 +652,11 @@ private fun PlanetImage(
     contentDescription: String,
     shadowColor: Color,
     modifier: Modifier = Modifier,
-    blurRadius: Dp = 100.dp,
+    blurRadius: Dp = 50.dp,
     shadowYOffset: Dp = 0.dp,
     shadowXOffset: Dp = 0.dp,
     shadowAlpha: Float = 1f,
-    shadowShape: Shape = RectangleShape
+    shadowShape: Shape = CircleShape
 ) {
     Image(
         painter = painter,
@@ -713,7 +776,7 @@ private fun Arrows() {
         text = "Swipe up to explore",
         color = Color.White,
         style = TextStyle(
-            //todo fontFamily Rubik
+            fontFamily = RubikFontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 16.sp,
             letterSpacing = (0.25).sp
@@ -735,7 +798,7 @@ private fun PlanetNameAndDescriptionColumn(
             text = name,
             color = Color.White.copy(0.88f),
             style = TextStyle(
-                //todo fontFamily Rubik
+                fontFamily = RubikFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 letterSpacing = (0.25).sp
@@ -745,8 +808,7 @@ private fun PlanetNameAndDescriptionColumn(
             text = description,
             color = Color.White.copy(0.66f),
             style = TextStyle(
-                //todo fontFamily Rubik
-                color = Color.White,
+                fontFamily = RubikFontFamily,
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.sp,
                 letterSpacing = (0.25).sp
@@ -765,7 +827,7 @@ private fun PlanetInfoTitleAndValueColumn(
             text = title,
             color = Color.White.copy(0.66f),
             style = TextStyle(
-                //todo fontFamily Rubik
+                fontFamily = RubikFontFamily,
                 fontWeight = FontWeight.Normal,
                 fontSize = 12.sp,
                 letterSpacing = (0.25).sp
@@ -775,7 +837,7 @@ private fun PlanetInfoTitleAndValueColumn(
             text = value,
             color = Color.White.copy(0.88f),
             style = TextStyle(
-                //todo fontFamily Rubik
+                fontFamily = RubikFontFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 12.sp,
                 letterSpacing = (0.25).sp
